@@ -1,0 +1,197 @@
+#!/bin/bash
+
+##############################################
+# Manual OverlayFS Union Filesystem
+# Script: setup
+# Author: (your name)
+#
+# Purpose:
+# Builds two isolated containers using OverlayFS union filesystem.
+# Both containers share the SAME single base-image as their lowerdir.
+# Each container gets its own upperdir, workdir, and merged view.
+#
+# Runtime structure created at /home/ubuntu/OverlayFS-Union-Filesystem/:
+#
+#   OverlayFS-Union-Filesystem/
+#   ├── base-image/              → single shared read-only rootfs (lowerdir)
+#   ├── container1/
+#   │   ├── upperdir/            → container1 writable layer
+#   │   ├── workdir/             → required by OverlayFS kernel
+#   │   └── merged/              → container1 union view (its /)
+#   └── container2/
+#       ├── upperdir/            → container2 writable layer
+#       ├── workdir/             → required by OverlayFS kernel
+#       └── merged/              → container2 union view (its /)
+#
+# IMPORTANT:
+# This is NOT a fully automated script.
+# Steps 3-5 require you to open a namespace shell manually via unshare
+# and run the "INSIDE CONTAINER" blocks by hand inside that shell.
+##############################################
+
+
+##############################################
+# 1) CREATE PROJECT DIRECTORY STRUCTURE (HOST)
+##############################################
+
+# Go to the working directory (HOST)
+cd /home/ubuntu
+
+# Create the root project folder (HOST)
+mkdir OverlayFS-Union-Filesystem
+
+# Create the single shared base-image directory (HOST)
+# This is the lowerdir — read-only, shared by both containers
+mkdir OverlayFS-Union-Filesystem/base-image
+
+# Create container1 OverlayFS directories (HOST)
+mkdir -p OverlayFS-Union-Filesystem/container1/upperdir   # writable layer
+mkdir -p OverlayFS-Union-Filesystem/container1/workdir    # required by OverlayFS kernel
+mkdir -p OverlayFS-Union-Filesystem/container1/merged     # union view (container1's /)
+
+# Create container2 OverlayFS directories (HOST)
+mkdir -p OverlayFS-Union-Filesystem/container2/upperdir   # writable layer
+mkdir -p OverlayFS-Union-Filesystem/container2/workdir    # required by OverlayFS kernel
+mkdir -p OverlayFS-Union-Filesystem/container2/merged     # union view (container2's /)
+
+
+##############################################
+# 2) EXTRACT BASE ROOTFS — ONCE INTO base-image (HOST)
+##############################################
+
+# Extract rootfs ONCE into base-image (HOST)
+# Both containers will share this single copy — no duplication
+# rootfs.tar.xz must exist in /home/ubuntu — adjust path if needed
+sudo tar -xJf rootfs.tar.xz -C OverlayFS-Union-Filesystem/base-image
+
+# Verify extraction (HOST)
+ls OverlayFS-Union-Filesystem/base-image/bin
+
+
+##############################################
+# 3) CONTAINER 1 — ENTER NAMESPACE (HOST → MANUAL)
+##############################################
+
+# Launch an isolated namespace shell for container1 (HOST)
+# Flags: --mount --uts --ipc --net --pid = full namespace isolation
+cd /home/ubuntu
+sudo unshare --mount --uts --ipc --net --pid --fork --mount-proc /bin/bash
+
+# ---- INSIDE CONTAINER 1 NAMESPACE — run these manually ----
+
+# Make all mounts private so they don't propagate to the host
+mount --make-rprivate /
+
+# Mount the OverlayFS union for container1:
+#   lowerdir = shared base-image (read-only)
+#   upperdir = container1/upperdir (all writes land here)
+#   workdir  = container1/workdir (internal OverlayFS requirement)
+#   target   = container1/merged (the unified view — container1's /)
+mount -t overlay overlay \
+  -o lowerdir=/home/ubuntu/OverlayFS-Union-Filesystem/base-image,upperdir=/home/ubuntu/OverlayFS-Union-Filesystem/container1/upperdir,workdir=/home/ubuntu/OverlayFS-Union-Filesystem/container1/workdir \
+  /home/ubuntu/OverlayFS-Union-Filesystem/container1/merged
+
+
+##############################################
+# 4) CONTAINER 1 — PIVOT ROOT + TEST (MANUAL)
+##############################################
+
+# ---- INSIDE CONTAINER 1 NAMESPACE — run these manually ----
+
+# Create oldroot inside merged (required by pivot_root)
+mkdir /home/ubuntu/OverlayFS-Union-Filesystem/container1/merged/oldroot
+
+# Switch the container root (/) to the OverlayFS merged view
+pivot_root \
+  /home/ubuntu/OverlayFS-Union-Filesystem/container1/merged \
+  /home/ubuntu/OverlayFS-Union-Filesystem/container1/merged/oldroot
+
+# Move into the new container root
+cd /
+
+# Mount /proc for process visibility inside the container
+mount -t proc proc /proc
+
+# Detach the old host root (security: container cannot see host filesystem)
+umount -l /oldroot
+
+# Test write isolation:
+# This file must appear ONLY in container1/upperdir on the host — not in container2
+touch hello-from-container1.txt
+
+# Exit container1 namespace — returns to host shell
+exit
+
+
+##############################################
+# 5) CONTAINER 2 — ENTER NAMESPACE + PIVOT ROOT + TEST (MANUAL)
+##############################################
+
+# Launch an isolated namespace shell for container2 (HOST)
+cd /home/ubuntu
+sudo unshare --mount --uts --ipc --net --pid --fork --mount-proc /bin/bash
+
+# ---- INSIDE CONTAINER 2 NAMESPACE — run these manually ----
+
+# Make all mounts private so they don't propagate to the host
+mount --make-rprivate /
+
+# Mount the OverlayFS union for container2:
+#   lowerdir = SAME shared base-image as container1 (read-only)
+#   upperdir = container2/upperdir (all writes land here)
+#   workdir  = container2/workdir (internal OverlayFS requirement)
+#   target   = container2/merged (the unified view — container2's /)
+mount -t overlay overlay \
+  -o lowerdir=/home/ubuntu/OverlayFS-Union-Filesystem/base-image,upperdir=/home/ubuntu/OverlayFS-Union-Filesystem/container2/upperdir,workdir=/home/ubuntu/OverlayFS-Union-Filesystem/container2/workdir \
+  /home/ubuntu/OverlayFS-Union-Filesystem/container2/merged
+
+# Create oldroot inside merged (required by pivot_root)
+mkdir /home/ubuntu/OverlayFS-Union-Filesystem/container2/merged/oldroot
+
+# Switch the container root (/) to the OverlayFS merged view
+pivot_root \
+  /home/ubuntu/OverlayFS-Union-Filesystem/container2/merged \
+  /home/ubuntu/OverlayFS-Union-Filesystem/container2/merged/oldroot
+
+# Move into the new container root
+cd /
+
+# Mount /proc for process visibility inside the container
+mount -t proc proc /proc
+
+# Detach the old host root (security: container cannot see host filesystem)
+umount -l /oldroot
+
+# Test write isolation:
+# This file must appear ONLY in container2/upperdir on the host — not in container1
+touch hello-from-container2.txt
+
+# Exit container2 namespace — returns to host shell
+exit
+
+
+##############################################
+# 6) VERIFY FILESYSTEM ISOLATION (HOST)
+##############################################
+
+# On HOST: inspect each container's upperdir
+echo "--- container1 upperdir ---"
+ls OverlayFS-Union-Filesystem/container1/upperdir
+
+echo "--- container2 upperdir ---"
+ls OverlayFS-Union-Filesystem/container2/upperdir
+
+echo "--- base-image (should be untouched) ---"
+ls OverlayFS-Union-Filesystem/base-image
+
+# Expected output:
+#   container1/upperdir → hello-from-container1.txt  (only container1 wrote here)
+#   container2/upperdir → hello-from-container2.txt  (only container2 wrote here)
+#   base-image          → untouched (no writes ever reach here)
+#
+# This confirms:
+#   - Both containers share ONE single base-image (no duplication)
+#   - Each container writes ONLY to its own upperdir
+#   - The shared base-image (lowerdir) remains completely untouched
+#   - OverlayFS provides complete filesystem isolation between containers
+
