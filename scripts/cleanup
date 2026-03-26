@@ -1,0 +1,48 @@
+#!/bin/bash
+
+##############################################
+# Manual OverlayFS Union Filesystem
+# Script: cleanup
+# Author: (your name)
+#
+# Purpose:
+# Tears down the OverlayFS lab environment completely.
+# Unmounts all merged directories and removes the entire
+# OverlayFS-Union-Filesystem/ project folder.
+#
+# Run this script from the host shell — NOT from inside
+# a container namespace.
+#
+# After running this script the lab is fully reset and
+# ready to be rebuilt from scratch using the setup script.
+##############################################
+
+
+##############################################
+# 1) UNMOUNT MERGED DIRECTORIES (HOST)
+##############################################
+
+# Go to the working directory (HOST)
+cd /home/ubuntu
+
+# Unmount container1 merged directory if still mounted (HOST)
+# -l = lazy unmount: detaches immediately, cleans up when no longer busy
+# 2>/dev/null = suppress errors if already unmounted
+sudo umount -l OverlayFS-Union-Filesystem/container1/merged 2>/dev/null
+
+# Unmount container2 merged directory if still mounted (HOST)
+sudo umount -l OverlayFS-Union-Filesystem/container2/merged 2>/dev/null
+
+
+##############################################
+# 2) REMOVE ENTIRE PROJECT DIRECTORY (HOST)
+##############################################
+
+# Remove the entire OverlayFS-Union-Filesystem folder (HOST)
+# This deletes base-image, all container directories, and all generated files
+sudo rm -rf OverlayFS-Union-Filesystem
+
+# Confirm cleanup is complete (HOST)
+echo "--- cleanup complete ---"
+echo "OverlayFS-Union-Filesystem/ has been fully removed"
+
